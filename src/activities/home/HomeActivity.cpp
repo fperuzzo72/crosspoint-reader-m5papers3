@@ -22,11 +22,13 @@
 #include "MappedInputManager.h"
 #include "OpdsServerStore.h"
 #include "RecentBooksStore.h"
+#include "SleepRequest.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 
 int HomeActivity::getMenuItemCount() const {
-  int count = 4 + otaAppCount;  // File Browser, Library, File transfer, Settings, dual-boot apps
+  // File Browser, Library, File transfer, Settings, then Sleep and the dual-boot apps
+  int count = 4 + (sleepEntry ? 1 : 0) + otaAppCount;
   if (!recentBooks.empty()) {
     count += recentBooks.size();
   }
@@ -245,6 +247,7 @@ void HomeActivity::onEnter() {
   // themes. If the sibling app is missing from Home, check the UI theme in
   // Settings.
   otaAppCount = coverGridUi ? 0 : detectOtaApps(otaApps, MAX_OTA_APPS);
+  sleepEntry = CROSSPOINT_HOME_SLEEP && !coverGridUi;
   loadRecentBooks(coverGridUi ? CoverGridHomeUi::MAX_BOOKS : metrics.homeRecentBooksCount);
   hasContinueReading = !recentBooks.empty();
   if (coverGridUi) {
@@ -333,11 +336,18 @@ void HomeActivity::loop() {
         break;
       default: {
         // indexToMenuItem() returns NONE past Settings, which is where the
-        // dual-boot siblings live.
+        // Sleep entry (when present) and then the dual-boot siblings live.
         const int builtInMenuCount = hasOpdsServers ? 5 : 4;
-        const int otaIdx = menuIndex - builtInMenuCount;
-        if (otaIdx >= 0 && otaIdx < otaAppCount) {
-          switchToOtaApp(otaApps[otaIdx].partitionSubtype);  // reboots
+        int extraIdx = menuIndex - builtInMenuCount;
+        if (sleepEntry) {
+          if (extraIdx == 0) {
+            requestDeepSleep();  // serviced by loop(); see SleepRequest.h
+            break;
+          }
+          --extraIdx;
+        }
+        if (extraIdx >= 0 && extraIdx < otaAppCount) {
+          switchToOtaApp(otaApps[extraIdx].partitionSubtype);  // reboots
         }
         break;
       }
@@ -537,6 +547,11 @@ void HomeActivity::render(RenderLock&&) {
     // Insert Continue Reading at the top if enabled in theme
     menuItems.insert(menuItems.begin(), tr(STR_CONTINUE_READING));
     menuIcons.insert(menuIcons.begin(), Book);
+  }
+
+  if (sleepEntry) {
+    menuItems.push_back(tr(STR_SLEEP));
+    menuIcons.push_back(None);
   }
 
   for (int i = 0; i < otaAppCount; i++) {

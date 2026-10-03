@@ -56,6 +56,23 @@ orientations' `tapToLogical()` cases are the exact inverses of the matching
 `rotateCoordinates()` cases, verified by round-tripping every case before this
 went near hardware.
 
+## Sleep from the Home menu
+
+The power button on this board is wired straight to the power hardware, so the
+firmware never sees it: a tap resets, a hold enters download mode, and a double
+tap cuts power. Cutting power from a live screen leaves that screen frozen on
+the e-ink, still looking usable. MicroBASIC and RetroComputer can make a feature
+of that (a game left on display), but on a reader it just looks stuck.
+
+So the Home menu has a **Sleep** entry after Settings, ahead of the dual-boot
+siblings. It goes through the same `enterDeepSleep()` the inactivity timeout
+uses, with the sleep screen chosen in Settings, so the panel shows the sleep
+image before you double tap to cut power. Selecting it only raises a request;
+the main loop services it beside the timeout check, because `enterDeepSleep()`
+runs the current activity's `onExit()` and must not be called from inside the
+Home activity's own loop. `-DCROSSPOINT_HOME_SLEEP=1` turns it on, and no other
+env sets it.
+
 ## Dual-boot: sharing the device with MicroBASIC
 
 The dev unit this port is developed on carries **two unrelated firmwares at

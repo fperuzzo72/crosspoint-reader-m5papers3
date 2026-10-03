@@ -37,6 +37,7 @@
 #include "fontIds.h"
 #include "platform/UsbSerialJtagHandoff.h"
 #include "util/ButtonNavigator.h"
+#include "SleepRequest.h"
 #include "util/OtaApps.h"
 #include "util/ScreenshotUtil.h"
 #include "util/Timezones.h"
@@ -258,6 +259,11 @@ static bool loadSleepFrameBuffer() {
   Storage.remove(SLEEP_FRAME_FILE);
   return true;
 }
+
+// Set by requestDeepSleep() (see SleepRequest.h), serviced in loop() beside
+// the inactivity timeout.
+static bool sleepRequested = false;
+void requestDeepSleep() { sleepRequested = true; }
 
 // Enter deep sleep mode
 void enterDeepSleep(bool fromTimeout = false) {
@@ -717,6 +723,17 @@ void loop() {
   if (SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::SLEEP && x4ProDoubleClickPwrLight &&
       lastX4ProPowerClickAt != 0 && millis() - lastX4ProPowerClickAt > X4PRO_POWER_DOUBLE_CLICK_MS) {
     lastX4ProPowerClickAt = 0;
+    enterDeepSleep();
+    // This should never be hit as `enterDeepSleep` calls esp_deep_sleep_start
+    return;
+  }
+
+  // A UI-requested sleep (the Home menu's Sleep entry). Not fromTimeout: it
+  // uses the sleep screen chosen in Settings, like a power-button sleep, not
+  // the after-timeout Quick Resume variant.
+  if (sleepRequested) {
+    sleepRequested = false;
+    LOG_DBG("SLP", "Sleep requested from the UI");
     enterDeepSleep();
     // This should never be hit as `enterDeepSleep` calls esp_deep_sleep_start
     return;

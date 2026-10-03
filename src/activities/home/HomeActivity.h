@@ -18,6 +18,10 @@ class HomeActivity final : public Activity {
   // without CROSSPOINT_DUAL_BOOT, which is all of them but m5papers3.
   OtaAppEntry otaApps[MAX_OTA_APPS] = {};
   int otaAppCount = 0;
+  // The Sleep entry (CROSSPOINT_HOME_SLEEP), shown right after Settings and
+  // ahead of the siblings. Off under the cover grid, for the same reason the
+  // siblings are: the grid never draws appended rows.
+  bool sleepEntry = false;
   int selectorIndex = 0;
   bool recentsLoading = false;
   bool recentsLoaded = false;
