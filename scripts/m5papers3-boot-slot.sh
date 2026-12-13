@@ -2,8 +2,8 @@
 # Pick which app the M5PaperS3 dev unit boots, without touching either app image.
 #
 #   scripts/m5papers3-boot-slot.sh            # report the current selection
-#   scripts/m5papers3-boot-slot.sh 0          # boot app0 (CrossPoint, this repo)
-#   scripts/m5papers3-boot-slot.sh 1          # boot app1 (MicroBASIC)
+#   scripts/m5papers3-boot-slot.sh 0          # boot ota_0 (Tactility)
+#   scripts/m5papers3-boot-slot.sh 1          # boot ota_1 (CrossPoint, this repo)
 #
 # The unit carries both firmwares at once (see docs/m5papers3-dual-boot.md);
 # only the 8KB otadata partition decides which one runs, so switching is
@@ -45,8 +45,8 @@ if [[ -z "$SLOT" ]]; then
 fi
 
 case "$SLOT" in
-  0) echo "-> app0 (CrossPoint)" ;;
-  1) echo "-> app1 (MicroBASIC)" ;;
+  0) echo "-> ota_0 (Tactility)" ;;
+  1) echo "-> ota_1 (CrossPoint)" ;;
   *) echo "slot must be 0 or 1" >&2; exit 1 ;;
 esac
 run switch_ota_partition --slot "$SLOT"

@@ -1,230 +1,122 @@
-# M5PaperS3 multi-boot: three projects, one device
+# M5PaperS3 dual boot: Tactility and CrossPoint
 
-The M5PaperS3 dev unit carries **three firmwares at once**, so more than one
-project can be developed against the same physical board without reflashing the
-layout every time we switch:
+Since 2026-12-13 the PaperS3 unit carries two firmwares at once, on
+Tactility's own partition table, bootloader and otadata:
 
-| slot | subtype | offset     | size   | app                                        |
-|------|---------|------------|--------|--------------------------------------------|
-| app0 | `ota_0` | `0x20000`  | 6M     | CrossPoint reader (this repo, ~5.2MB today) |
-| app1 | `ota_1` | `0x620000` | 2560K  | MicroBASIC or MicroWriter (`MicroWriter-BASIC-PaperS3`) |
-| app2 | `ota_2` | `0x8A0000` | 7488K  | RetroComputer (`RetroComputer-MultiBoard`) |
-
-The bootloader picks among them from the 8KB `otadata` partition, so
-switching apps writes 32 bytes and never touches an app image.
-
-The layout lives in [`partitions_m5papers3.csv`](../partitions_m5papers3.csv),
-and the identical table lives in
-`MicroWriter-BASIC-PaperS3/editor/partitions.csv` and
-`RetroComputer-MultiBoard/partitions-papers3.csv`. The MicroBASIC repo builds
-two firmwares -- MicroBASIC and MicroWriter -- which share app1, one at a
-time; either way app0 is untouched.
-**Those three files must stay byte-identical below their comment headers.**
-There is one table on the device, and each project only describes it.
+| slot  | offset     | size  | app                     |
+|-------|------------|-------|-------------------------|
+| ota_0 | `0x020000` | 7936K | Tactility               |
+| ota_1 | `0x7E0000` | 7936K | CrossPoint (this repo)  |
 
 ```
-nvs       data  nvs       0x9000     32K
-otadata   data  ota       0x11000     8K
-app0      app   ota_0     0x20000    6M     <- CrossPoint     (~5.2MB)
-app1      app   ota_1     0x620000   2560K  <- MicroBASIC     (~1.7MB)
-app2      app   ota_2     0x8A0000   7488K  <- RetroComputer  (~5.5MB)
-coredump  data  coredump  0xFF0000    64K
+nvs       data  nvs       0x9000     24K
+otadata   data  ota       0xF000      8K
+phy_init  data  phy       0x11000     4K
+ota_0     app   ota_0     0x20000   7936K   <- Tactility
+ota_1     app   ota_1     0x7E0000  7936K   <- CrossPoint
 ```
 
-Since 2026-09-30 the table has **three** app slots, each sized to its app
-with room to grow, where it used to have two symmetric 6656K slots and an
-unused 2880K `spiffs`. CrossPoint has ~0.8MB spare for a rebase onto upstream
-1.6.x (this port is on 1.5.0), MicroBASIC ~0.8MB for what is still to come,
-and RetroComputer (MSX, Spectrum and Macintosh emulators,
-`RetroComputer-MultiBoard`, `partitions-papers3.csv`) takes the rest. `nvs`
-and `otadata` did not move in the migration, so settings, BLE bonds and WiFi
-survived it. Its backup and the images written are in
-`~/github/_backups/papers3-2026-09-30/`.
+That table comes from Tactility's official `m5stack-papers3` release
+(Tactility `partitions-16mb-with-sd.csv`, which leaves the offsets blank for
+its build to place). [`partitions_m5papers3.csv`](../partitions_m5papers3.csv)
+mirrors it with the offsets written out, so that "Checking size" in
+`[env:m5papers3]` measures the real ota_1 ceiling. It is never written to the
+device, and its entries are byte-identical to the table Tactility's own build
+produces.
 
-With three slots, the otadata sequence that boots slot N is the one where
-`(seq - 1) % 3 == N`. Both switch implementations used to assume `% 2` and
-now count the OTA partitions; a firmware still carrying `% 2` lands on the
-wrong app.
+## Flashing
 
-`nvs` is 32K rather than stock CrossPoint's 20K: 16/20K could not hold BLE
-bonds, saved WiFi credentials and the WiFi radio's own PHY calibration blob at
-the same time, and that calibration write failing silently is what stopped WiFi
-associating at all on this unit.
-
-## One-time migration
-
-The unit currently runs MicroBASIC alone on a 3-partition layout with a 3MB
-`app0`, which CrossPoint does not fit in. Moving to the shared table means
-writing the table itself plus both apps, once.
-
-Deliberately **not** via `pio run -t upload`: that also writes a freshly
-compiled `bootloader.bin` over the one on the device. The bootloader currently
-in flash is M5Launcher's original and is the only one ever confirmed to work
-here. It is no longer *believed* to be load-bearing (the "only Launcher's
-bootloader works" theory was disproven, see freeink-sdk's
-`docs/m5papers3-support.md`), but a fresh one has not been tested since, so
-leave it alone and there is nothing to undo.
-
-Every command below runs **from this repo's root** (the paths to
-`partitions_m5papers3.csv` and to the build output are relative to it), with
-`PORT` set:
-
-```bash
-cd ~/github/crosspoint-reader-m5papers3
-export PORT=$(ls /dev/cu.usbmodem* | head -1)
-```
-
-Note `python3 -m esptool` rather than a bare `esptool.py`, which is not on
-`PATH`. If the module is missing from your `python3`, PlatformIO's own copy is
-always there: `~/.platformio/penv/bin/python -m esptool`. The subcommand syntax
-below (`write_flash`, `erase_region`, `read_flash`) works on both esptool 4 and
-5, so either interpreter is fine.
-
-Back up first:
-
-```bash
-python3 -m esptool --chip esp32s3 --port "$PORT" --baud 921600 read_flash 0x0 0x1000000 backup.bin
-```
-
-Then:
-
-```bash
-python3 ~/.platformio/packages/framework-espidf/components/partition_table/gen_esp32part.py \
-    --flash-size 16MB partitions_m5papers3.csv /tmp/pt.bin
-python3 -m esptool --chip esp32s3 --port "$PORT" --baud 921600 \
-    write_flash 0x8000 /tmp/pt.bin
-python3 -m esptool --chip esp32s3 --port "$PORT" erase_region 0x9000 0x8000    # nvs, moved/resized
-python3 -m esptool --chip esp32s3 --port "$PORT" erase_region 0x11000 0x2000   # otadata -> boots app0
-python3 -m esptool --chip esp32s3 --port "$PORT" --baud 921600 \
-    write_flash 0x20000 .pio/build/m5papers3/firmware.bin
-```
-
-Then build MicroBASIC and write its `firmware.bin` at `0x620000`:
-
-```bash
-cd ~/github/MicroWriter-BASIC-PaperS3/editor && pio run
-python3 -m esptool --chip esp32s3 --port "$PORT" --baud 921600 \
-    write_flash 0x620000 .pio/build/m5papers3/firmware.bin
-```
-
-An erased `otadata` makes the bootloader pick `ota_0`, so the unit comes up in
-CrossPoint. Power-cycle with the physical button.
-
-## Day to day
-
-Build, then write only the app, only into your own slot:
+Write the app alone, into ota_1:
 
 ```bash
 pio run -e m5papers3
-python3 -m esptool --chip esp32s3 --port /dev/cu.usbmodem101 --baud 921600 \
-    write_flash 0x20000 .pio/build/m5papers3/firmware.bin
+python3 -m esptool --chip esp32s3 --port /dev/cu.usbmodemXXXX --baud 921600 \
+    write_flash 0x7E0000 .pio/build/m5papers3/firmware.bin
 ```
 
-`board_upload.offset_address` and `board_upload.maximum_size` in
-`[env:m5papers3]` track the `app0` row, so "Checking size" measures against the
-real 6M ceiling.
+The port name changes with the USB socket, so look it up with
+`ls /dev/cu.usbmodem*`. Before writing, read the live table and check that
+ota_1 is at `0x7e0000`:
 
-**Do not use `pio run -t upload` for routine flashing.** It writes four images,
-not one: `bootloader.bin` at `0x0`, the partition table at `0x8000`,
-`boot_app0.bin` at `0x11000` (which resets `otadata` to "boot slot 0"), and the
-app. From this repo that silently forces the reader to be the booted app; from
-MicroBASIC it flashes app1 and then boots app0 instead, which reads as "my
-flash didn't take".
+```bash
+python3 -m esptool --chip esp32s3 --port /dev/cu.usbmodemXXXX read_flash 0x8000 0xC00 pt.bin
+python3 ~/.platformio/packages/framework-espidf/components/partition_table/gen_esp32part.py pt.bin
+```
+
+Never write the bootloader, the partition table or otadata. Tactility depends
+on all three. That rules out `pio run -t upload` and any merged image.
+
+Never use Tactility's online update while CrossPoint is installed: it writes
+into ota_1 and erases this reader.
 
 ## Switching which app boots
 
-### From the host
+From the device: the CrossPoint Home menu lists every other slot holding a
+valid image after Settings (and after the Sleep entry), by the name that
+firmware registered in NVS (`ota_names`, key `ota_<slot>`). Tactility registers
+itself as "Tactility". Tactility has a matching built-in "CrossPoint" app that
+switches the other way.
+
+From the host, with ESP-IDF's `otatool.py`:
 
 ```bash
 scripts/m5papers3-boot-slot.sh        # what is selected now
-scripts/m5papers3-boot-slot.sh 0      # CrossPoint
-scripts/m5papers3-boot-slot.sh 1      # MicroBASIC
+scripts/m5papers3-boot-slot.sh 0      # Tactility
+scripts/m5papers3-boot-slot.sh 1      # CrossPoint
 ```
 
-That wraps ESP-IDF's own `otatool.py`, so the `otadata` entry (a sequence
-number plus its CRC) is written by the vendor's implementation rather than a
-hand-rolled one. Power-cycle with the physical button afterwards.
+Power-cycle with the physical button afterwards.
 
-### From the device itself
+## How the switch works
 
-The Home menu lists any dual-boot sibling **after Settings**. It reads
-"MicroBASIC" once that firmware has registered its own name, "OTA Slot 1"
-before it ever has. Selecting it points otadata at that slot and reboots straight into it.
-
-There is no way back from this side yet: MicroBASIC has to grow the same entry
-point. Until it does, `editor/boot-slot.sh 0` over USB is the return path.
-
-`src/util/OtaApps.h` holds the whole mechanism, and only three things had to
-change around it: the Home menu's item count, its `default:` case, and one
-`registerOtaAppName("CrossPoint")` in `main.cpp`. It is gated behind
+`src/util/OtaApps.h` holds the whole mechanism. Around it, only the Home
+menu's item count, its `default:` case, and one
+`registerOtaAppName("CrossPoint")` in `main.cpp` change. It is gated behind
 `CROSSPOINT_DUAL_BOOT`, set only in `[env:m5papers3]`, so every other target
-compiles the stubs: nothing is detected and the menu grows no entries.
-
-Every other slot holding a valid image is offered, and an empty slot is
-skipped. It used to require a *different* `esp_app_desc_t.project_name`, and
-that broke on 1.6.5: an env that extends only `base` links the prebuilt Arduino
-libs, and every image built that way is stamped `arduino-lib-builder`. This
-firmware, MicroBASIC and RetroComputer all carry that name, so the siblings
-looked like copies of CrossPoint and vanished from Home. On a dual-boot unit
-every other slot belongs to another project by construction anyway, so a name
-was never needed to say so.
-
-**The Cover Grid theme does not show the siblings.** Added in upstream 1.6.5,
-it builds its own home items and its own navigation, and nothing appends to
-them, so an entry counted there would be selectable without ever being drawn.
-Detection is skipped under that theme instead. If a sibling app is missing from
-Home, check the UI theme in Settings before suspecting the otadata. The list
-themes, Lyra included, show it normally.
-
-Two details worth knowing, both inherited from MicroWriter's patch sets
-(`MicroWriter-BASIC-PaperS3/patches/`, `MicroWriter/patches/crosspoint-1.5.0/`), which
-this is a direct port of:
+compiles stubs: nothing is detected and the menu grows no entries.
 
 * The switch goes through `ota_boot::switchTo()` rather than
   `esp_ota_set_boot_partition()`, which fails on this silicon with a bogus
   efuse-blk-rev verification error.
-* `switchTo()` leaves the new slot's otadata state as "new" (pending verify),
-  which is right for a genuine firmware update and wrong here: neither app
-  calls `esp_ota_mark_app_valid_cancel_rollback()`, so the next reset would be
-  rolled back to the other slot. It shows up as waking from sleep in the
-  previous app. `confirmLastOtaSwitch()` flips just that entry to valid,
-  leaving the self-update path's rollback protection intact.
+* The bootloader boots slot `(seq - 1) % <number of OTA slots>`, so
+  `switchTo()` counts the OTA app partitions instead of assuming two.
+* `switchTo()` leaves the new slot's otadata state as "new" (pending verify).
+  That is right for a real firmware update and wrong here: neither app calls
+  `esp_ota_mark_app_valid_cancel_rollback()`, so the next reset would roll back
+  to the other slot. `confirmLastOtaSwitch()` flips just that entry to valid.
+* A slot is a sibling if it holds a readable image, not if its
+  `esp_app_desc_t.project_name` differs. Every image built against the prebuilt
+  Arduino libs is stamped `arduino-lib-builder`, so names cannot tell apps
+  apart on this board.
+* The **Cover Grid** theme builds its own home items and never draws appended
+  rows, so detection is skipped under it. If Tactility is missing from Home,
+  check the UI theme in Settings first.
+* Since 2.0.0 the fifth built-in Home item is shown for plugins as well as OPDS
+  servers (`hasLibrarySlot()`). The `default:` case must count it with the same
+  condition the menu switch uses, or the Sleep entry and the sibling shift by
+  one.
 
 ## The sibling-slot guard
 
-`esp_ota_get_next_update_partition()` returns "the other OTA slot", which on
-this unit is the other *project*, not a spare copy of this firmware. Without a
-guard, CrossPoint's own SD/OTA self-update would erase MicroBASIC.
+`esp_ota_get_next_update_partition()` returns "the other OTA slot", which here
+is Tactility, not a spare copy of this firmware. Without a guard, CrossPoint's
+own SD/OTA self-update would erase it.
 
 `firmware_flash::destHoldsForeignApp()` refuses with
-`Result::SIBLING_APP_PROTECTED` before erasing a single byte whenever the target
-holds a valid image. It is the same function the Home menu uses to decide what
-to list, so "shown on Home" and "protected from self-update" cannot disagree.
-An unflashed or unreadable target counts as safe, since there is no sibling to
-protect.
+`Result::SIBLING_APP_PROTECTED` before erasing a single byte whenever the
+target holds a valid image. It is the same function the Home menu uses, so
+"shown on Home" and "protected from self-update" cannot disagree. Builds
+without `CROSSPOINT_DUAL_BOOT` keep the project_name comparison, because on a
+plain A/B device the other slot really is a spare copy of this firmware.
 
-That shared definition is not a nicety. When the project_name test broke on
-1.6.5 it failed in both places at once: the siblings disappeared from Home,
-and, quietly, the guard stopped protecting them, so a self-update would have
-erased MicroBASIC. Builds without `CROSSPOINT_DUAL_BOOT` keep the project_name
-comparison, because on a plain A/B device the other slot really is a spare copy
-of this firmware that a self-update should replace.
+So **self-update is disabled on this unit**, by design. Update over USB.
 
-This means **self-update is disabled on this unit while the other slots are
-occupied**, by design. To update the reader, flash `app0` over USB.
+## Earlier layouts
 
-## If something goes wrong
+* 2026-08-25 to 2026-09-30: two 6656K slots, CrossPoint and MicroBASIC.
+* 2026-09-30 to 2026-12-13: three apps, CrossPoint (app0), MicroBASIC (app1,
+  `0x620000`) and RetroComputer (app2, `0x8A0000`).
 
-Full-flash backups live outside this repo in `~/Desktop/M5PaperS3-backup/`,
-each with its own `RESTAURAR.md`, including one with M5Launcher + CrossPoint
-intact if the Launcher picker is ever wanted back.
-
-Read the live table before trusting any offset here:
-
-```bash
-python3 -m esptool --chip esp32s3 --port /dev/cu.usbmodem101 read_flash 0x8000 0xC00 /tmp/pt.bin && \
-python3 ~/.platformio/packages/framework-espidf/components/partition_table/gen_esp32part.py /tmp/pt.bin
-```
-
-Offsets have moved once already, and `partitions.csv` drifting from the device
-caused two separate misfires before that.
+The three-app state is saved whole, with a restore recipe, in
+`~/github/_backups/papers3-2026-12-13-pre-tactility/` on the owner's machine.
+Writing its `full-16MB.bin` at `0x0` brings it back, and removes Tactility.

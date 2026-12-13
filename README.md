@@ -1,7 +1,7 @@
 # CrossPoint Reader — M5Stack PaperS3 port
 
 This is a fork of [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader)
-**1.6.5**, ported to the official **M5Stack PaperS3** development kit
+**2.0.0**, ported to the official **M5Stack PaperS3** development kit
 ([shop.m5stack.com](https://shop.m5stack.com/products/m5papers3-esp32s3-development-kit)).
 That board is an ESP32-S3R8 with a 4.7" 960×540 16-gray e-paper panel, GT911
 touch and a BM8563 RTC. Build with `pio run -e m5papers3`.
@@ -13,8 +13,8 @@ available at the time. The SDK has since taken PaperS3 support upstream, as
 `FREEINK_DEVICE_PAPERS3` plus the `BoardPaperS3` library, including the EPD
 power-rail fix this port needed, so the fork was retired and the `freeink-sdk`
 submodule points back at [Free-Ink/freeink-sdk](https://github.com/Free-Ink/freeink-sdk).
-What is left here is this repo's own: the `[env:m5papers3]` env, the shared
-three-app partition table, and the dual-boot machinery below.
+What is left here is this repo's own: the `[env:m5papers3]` env, a mirror of
+the partition table the device runs, and the dual-boot machinery below.
 
 Read [`freeink-sdk/docs/m5stack-papers3-support.md`](https://github.com/Free-Ink/freeink-sdk/blob/main/docs/m5stack-papers3-support.md)
 before flashing your own device. One caveat on top of it: that doc lists panel
@@ -35,8 +35,7 @@ you're not sure which one matches your device.
 The power button on this board is wired straight to the power hardware, so the
 firmware never sees it: a tap resets, a hold enters download mode, and a double
 tap cuts power. Cutting power from a live screen leaves that screen frozen on
-the e-ink, still looking usable. MicroBASIC and RetroComputer can make a feature
-of that (a game left on display), but on a reader it just looks stuck.
+the e-ink, still looking usable. On a reader that just looks stuck.
 
 So the Home menu has a **Sleep** entry after Settings, ahead of the dual-boot
 siblings. It goes through the same `enterDeepSleep()` the inactivity timeout
@@ -47,23 +46,23 @@ runs the current activity's `onExit()` and must not be called from inside the
 Home activity's own loop. `-DCROSSPOINT_HOME_SLEEP=1` turns it on, and no other
 env sets it.
 
-## Dual-boot: sharing the device with MicroBASIC
+## Dual-boot with Tactility
 
-The dev unit this port is developed on carries **two unrelated firmwares at
-once**, so more than one project can use the same physical board without
-reflashing the layout every time:
+The unit this port runs on carries **two firmwares at once**, on
+[Tactility](https://github.com/TactilityProject/Tactility)'s own partition
+table, bootloader and otadata:
 
 ```
-app0 / ota_0  0x20000   6656K   CrossPoint (this repo)
-app1 / ota_1  0x6A0000  6656K   MicroBASIC or MicroWriter
-                                (github.com/fperuzzo72/MicroWriter-BASIC-PaperS3)
+ota_0  0x020000  7936K   Tactility
+ota_1  0x7E0000  7936K   CrossPoint (this repo)
 ```
 
 The bootloader picks between them from `otadata`, so switching writes 32 bytes
-and never touches an app image. On this build the Home menu lists the sibling
-**after Settings**; selecting it reboots straight into it. MicroBASIC has the
-same switch on its own status bar, so both directions work from the device.
-`scripts/m5papers3-boot-slot.sh 0|1` does it from the host.
+and never touches an app image. The Home menu lists every other slot that holds
+a valid image **after Settings** (and after Sleep), by the name that firmware
+registered in NVS (`ota_names`). Selecting it reboots straight into it.
+Tactility has a matching "CrossPoint" app, so both directions work from the
+device.
 
 Gated behind `CROSSPOINT_DUAL_BOOT`, set only in `[env:m5papers3]`. Every
 other target links stubs, detects nothing, and shows no extra menu entries.
@@ -71,19 +70,25 @@ Every other slot holding a valid image counts as a sibling, and the same rule
 decides what the self-update refuses to overwrite.
 
 **Flashing this board is not the same as flashing an X3/X4.** The web installer
-and upstream's "Install firmware" section below do not apply: this device uses
-its own partition table (`partitions_m5papers3.csv`, not `partitions.csv`), and
-you write the app alone into its slot rather than a merged image. `pio run -t
-upload` is wrong here too, since it also writes the bootloader, the partition
-table, and a `boot_app0.bin` that resets the boot selection to slot 0.
+and upstream's "Install firmware" section below do not apply. Write the app
+alone into ota_1, never a merged image and never `pio run -t upload`, which
+would also overwrite Tactility's bootloader, partition table and otadata:
+
+```bash
+python3 -m esptool --chip esp32s3 --port /dev/cu.usbmodemXXXX --baud 921600 write_flash 0x7E0000 .pio/build/m5papers3/firmware.bin
+```
+
+`partitions_m5papers3.csv` only mirrors Tactility's table so that "Checking
+size" measures the real ota_1 ceiling. It is never written to the device.
 
 For the same reason, CrossPoint's own SD/OTA **self-update refuses to run**
-while a sibling occupies the other slot: its target is "the next OTA
-partition", which here is MicroBASIC. Update over USB instead.
+while Tactility occupies the other slot: its target is "the next OTA
+partition", which here is Tactility. Update over USB instead. And never use
+Tactility's online update while CrossPoint is installed: it writes into ota_1
+and erases this reader.
 
-[`docs/m5papers3-dual-boot.md`](docs/m5papers3-dual-boot.md) has all of it:
-the layout, the one-time migration, the day-to-day flashing recipe, and
-recovery.
+[`docs/m5papers3-dual-boot.md`](docs/m5papers3-dual-boot.md) has the details
+and the history of earlier layouts.
 
 ---
 
@@ -94,8 +99,9 @@ recovery.
 CrossPoint is open-source e-reader firmware - community-built, fully hackable, free forever. It's maintained by a growing community of developers and readers who believe your device should do what you want - not what a manufacturer decided for you.
 
 ### Now running on:
+
 - **ESP32C3-based** Xteink X4 and X3.
-- **ESP32S3-based** Xteink X4Pro and X4Classic, Seeed reTerminal Sticky, M5PaperMono
+- **ESP32S3-based** Xteink X4Pro and X4Classic, Seeed reTerminal Sticky, M5PaperMono, Metalio E-Ink 4, EEGOREAD A4 and Boox Picco.
 
 Check [our Devices page](https://crosspointreader.com/devices) for the full list.
 
@@ -111,11 +117,15 @@ Check [our Devices page](https://crosspointreader.com/devices) for the full list
 
 - **Touch reading**: follow EPUB links and look up words in the dictionary on touch-enabled devices.
 
+- **Highlights and clippings**: highlight text in EPUBs and save excerpts as clippings. Use the reader menu on button devices, or hold a word and drag the selection handles on touch devices. Look up selected words or phrases in the dictionary. Enable Sync Clippings to sync saved excerpts through a compatible CrossPoint Sync server. See [Clippings and Highlights](USER_GUIDE.md#53-clippings-and-highlights).
+
 - **Screenshots.**
 
 - **Custom fonts**: install your favorite fonts on the SD card.
 
 - **Tilt page turn (X3 and Sticky)**.
+
+- **Bluetooth page turners**: pair a remote under Settings → Connectivity → Bluetooth Page Turner. Map short and long presses to page turns, chapter navigation, the reader menu, or clipping selection.
 
 - **USB Drive mode (X4Pro)**: access the SD card as USB mass storage.
 
@@ -137,13 +147,11 @@ Check [our Devices page](https://crosspointreader.com/devices) for the full list
 
 - **Localization**: 34 UI languages and counting, including CJK font fallback and RTL support.
 
+- **SD card plugins**: install plugins for book catalogs, downloads, and tools in the device's web interface. Enable Plugins under Settings → Connectivity to show them on Home. On-device plugins use existing firmware screens and operations. JavaScript runs in a browser on your phone or computer, and its page must stay open while it works. Plugins follow [CrossPoint's reading-focused scope](SCOPE.md#out-of-scope). See the [plugin guide](docs/sd-plugins.md).
+
 ### Coming soon:
 
 - More themes.
-
-- Web plugins.
-
-- Bluetooth pageturner.
 
 - Much more! stay tuned.
 
@@ -379,7 +387,7 @@ One of the best things about open source is that anyone can take the code in a d
 
 **Note:** Many of these features will make their way into CrossPoint over time. Each project chooses its own priorities and tradeoffs.
 
-Want to build your own device? Be sure to check out the [de-link](https://github.com/iandchasse/de-link) project or [OnePage Reader](https://github.com/MoveCall/onepage-reader).
+Want to build your own device? Be sure to check out the [Silkscreen](https://silkscreenreader.com) project or [OnePage Reader](https://github.com/MoveCall/onepage-reader).
 
 ---
 
