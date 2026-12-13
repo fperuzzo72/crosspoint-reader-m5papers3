@@ -13,6 +13,10 @@
 #
 # Override the port with PORT=/dev/cu.usbmodemXXXX. Power-cycle with the
 # physical button afterwards.
+#
+# Do not switch (0|1) while Tactility's bootloader is on the device: it has app
+# rollback enabled, and otatool rewrites only seq and CRC, never the entry's
+# state. See docs/m5papers3-dual-boot.md. Reading the selection is fine.
 set -euo pipefail
 
 SLOT="${1:-}"

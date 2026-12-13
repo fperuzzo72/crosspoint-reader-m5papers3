@@ -57,15 +57,18 @@ firmware registered in NVS (`ota_names`, key `ota_<slot>`). Tactility registers
 itself as "Tactility". Tactility has a matching built-in "CrossPoint" app that
 switches the other way.
 
-From the host, with ESP-IDF's `otatool.py`:
+From the host, prefer reading over writing:
 
 ```bash
 scripts/m5papers3-boot-slot.sh        # what is selected now
-scripts/m5papers3-boot-slot.sh 0      # Tactility
-scripts/m5papers3-boot-slot.sh 1      # CrossPoint
 ```
 
-Power-cycle with the physical button afterwards.
+Avoid `scripts/m5papers3-boot-slot.sh 0|1` on this unit. It wraps ESP-IDF's
+`otatool.py switch_ota_partition`, which copies the old otadata and rewrites
+only the sequence number and CRC, never the state field. Tactility's bootloader
+has app rollback enabled (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`), so what it
+boots then depends on whatever state was left in that sector. Both apps write
+a full entry with state VALID; switch from the device instead.
 
 ## How the switch works
 
